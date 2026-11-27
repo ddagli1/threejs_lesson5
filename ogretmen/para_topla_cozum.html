@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <title>Mini Araba Oyunu</title>
+  <style>
+    body { margin: 0; overflow: hidden; }
+    #bilgi { position: fixed; top: 10px; left: 10px; color: white;
+             font-family: sans-serif; font-size: 18px; }
+  </style>
+</head>
+<body>
+<div id="bilgi">Skor: 0 / 5</div>
+
+<script src="three.min.js"></script>
+
+<script>
+  // ---- Tanidik: sahne, kamera, cizici ----
+  const sahne = new THREE.Scene();
+  sahne.background = new THREE.Color(0x87ceeb);          // gok mavisi
+
+  const kamera = new THREE.PerspectiveCamera(
+    60, window.innerWidth / window.innerHeight, 0.1, 1000
+  );
+  kamera.position.set(0, 6, 9);
+  kamera.lookAt(0, 0, 0);
+
+  const cizici = new THREE.WebGLRenderer();
+  cizici.setSize(window.innerWidth, window.innerHeight);
+  cizici.shadowMap.enabled = true;
+  document.body.appendChild(cizici.domElement);
+
+  // ---- Tanidik: isiklar ----
+  sahne.add(new THREE.AmbientLight(0xffffff, 0.5));
+
+  const gunes = new THREE.DirectionalLight(0xffffff, 0.9);
+  gunes.position.set(10, 20, 10);
+  gunes.castShadow = true;
+  gunes.shadow.camera.left = -30;
+  gunes.shadow.camera.right = 30;
+  gunes.shadow.camera.top = 30;
+  gunes.shadow.camera.bottom = -30;
+  gunes.shadow.mapSize.width = 2048;
+  gunes.shadow.mapSize.height = 2048;
+  sahne.add(gunes);
+
+  // ---- Tanidik: zemin ----
+  const zemin = new THREE.Mesh(
+    new THREE.PlaneGeometry(60, 60),
+    new THREE.MeshStandardMaterial({ color: 0x4caf50 })
+  );
+  zemin.rotation.x = -Math.PI / 2;
+  zemin.receiveShadow = true;
+  sahne.add(zemin);
+
+  // ---- ARABA: parcalari bir GRUP icinde birlestirdik ----
+  // (Grup = parcalari tek bir nesne gibi tasimani saglar.)
+  const araba = new THREE.Group();
+
+  function parcaEkle(sekil, renk, x, y, z) {
+    const parca = new THREE.Mesh(sekil, new THREE.MeshStandardMaterial({ color: renk }));
+    parca.position.set(x, y, z);
+    parca.castShadow = true;
+    araba.add(parca);
+    return parca;
+  }
+
+  const govde = parcaEkle(new THREE.BoxGeometry(1.6, 0.5, 3), 0xe63946, 0, 0.6, 0);
+  parcaEkle(new THREE.BoxGeometry(1.3, 0.5, 1.4), 0x9ad1ff, 0, 1.1, 0.2);   // kabin
+
+  // 4 tekerlek
+  const tekerSekil = new THREE.CylinderGeometry(0.4, 0.4, 0.3, 24);
+  const tekerYerleri = [[-0.85, 1], [0.85, 1], [-0.85, -1], [0.85, -1]];
+  for (const yer of tekerYerleri) {
+    const teker = parcaEkle(tekerSekil, 0x222222, yer[0], 0.4, yer[1]);
+    teker.rotation.z = Math.PI / 2;
+  }
+  sahne.add(araba);
+
+  // ---- Dekor: agaclar ----
+  function agacYap(x, z) {
+    const govdeAgac = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.2, 0.25, 1.2, 12),
+      new THREE.MeshStandardMaterial({ color: 0x8b5a2b })
+    );
+    govdeAgac.position.set(x, 0.6, z);
+    govdeAgac.castShadow = true;
+    sahne.add(govdeAgac);
+
+    const yaprak = new THREE.Mesh(
+      new THREE.ConeGeometry(1, 2.4, 16),
+      new THREE.MeshStandardMaterial({ color: 0x1b5e20 })
+    );
+    yaprak.position.set(x, 2.3, z);
+    yaprak.castShadow = true;
+    sahne.add(yaprak);
+  }
+  agacYap(-8, -6);  agacYap(9, -10);  agacYap(-12, 8);
+  agacYap(12, 6);   agacYap(0, -16);  agacYap(-5, 14);
+
+  // ---- Paralar (Ders 4'ten tanidik: zaman ile oynayacaklar) ----
+  const paralar = [];
+  function paraYap(x, z) {
+    const para = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.5, 0.5, 0.1, 24),
+      new THREE.MeshStandardMaterial({ color: 0xffd60a })
+    );
+    para.rotation.z = Math.PI / 2;          // parayi ayaga dikti
+    para.position.set(x, 1, z);
+    para.castShadow = true;
+    sahne.add(para);
+    paralar.push(para);
+  }
+  paraYap(-4, -5);  paraYap(5, -8);  paraYap(-7, 3);
+  paraYap(6, 5);    paraYap(0, -12);
+
+  // ============ YENI: KLAVYE ============
+  const tus = {};                               // hangi tuslar basili? (bos kutu)
+
+  window.addEventListener("keydown", function (e) {
+    tus[e.key] = true;                          // tusa basildi
+  });
+  window.addEventListener("keyup", function (e) {
+    tus[e.key] = false;                         // tustan el cekildi
+  });
+
+  const hiz = 0.15;
+  let skor = 0;
+  const bilgi = document.getElementById("bilgi");
+  const saat = new THREE.Clock();
+
+  // ---- Oyun dongusu ----
+  function ciz() {
+    requestAnimationFrame(ciz);
+    const t = saat.getElapsedTime();
+
+    // Ok tuslariyla surus + araba gittigi yone baksin
+    if (tus["ArrowUp"])    { araba.position.z -= hiz;  araba.rotation.y = 0; }
+    if (tus["ArrowDown"])  { araba.position.z += hiz;  araba.rotation.y = Math.PI; }
+    if (tus["ArrowLeft"])  { araba.position.x -= hiz;  araba.rotation.y = Math.PI / 2; }
+    if (tus["ArrowRight"]) { araba.position.x += hiz;  araba.rotation.y = -Math.PI / 2; }
+
+    // Zeminden dusme: arabayi -28 ile 28 arasinda tut
+    araba.position.x = Math.max(-28, Math.min(28, araba.position.x));
+    araba.position.z = Math.max(-28, Math.min(28, araba.position.z));
+
+    // Kamera arabayi takip etsin
+    kamera.position.x = araba.position.x;
+    kamera.position.z = araba.position.z + 9;
+    kamera.lookAt(araba.position);
+
+    // Paralar doner ve suzulur (Ders 4)
+    for (const para of paralar) {
+      para.rotation.y += 0.04;
+      para.position.y = 1 + Math.sin(t * 3) * 0.2;
+    }
+
+    // ODEV (zor): Arabaya yakin para varsa topla
+    for (const para of paralar.slice()) {
+      if (araba.position.distanceTo(para.position) < 1.8) {
+        sahne.remove(para);
+        paralar.splice(paralar.indexOf(para), 1);
+        skor += 1;
+        bilgi.textContent = "Skor: " + skor + " / 5";
+      }
+    }
+
+    cizici.render(sahne, kamera);
+  }
+  ciz();
+</script>
+
+</body>
+</html>
